@@ -44,7 +44,9 @@ jobs:
         run: cd test && npm install --no-save cypress@${{ matrix.cypress }}
       - run: sh test/test.sh test 16
       - run: sh test/test.sh "run moreTests" 16
-      - run: sh test/test.sh "run requiredJiraKey" 104
+      # 104 must come from the support file, before the tests run. The end-of-spec fallback of the
+      # reporter also exits with 104, but it prints this line first (src/logMessages.js)
+      - run: sh test/test.sh "run requiredJiraKey" 104 "Missing jira key in at least one testcase"
 
   publish-npm:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
