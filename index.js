@@ -354,7 +354,9 @@ function initReporter(runner, options) {
       testOrderedByUUID = []
       skippedTestcase = []
       missingJiraKey = new Set()
-      if (fs.existsSync(this._options.mochaFile)) {
+      // A static mochaFile is shared by every spec: keep the file when another spec of this run wrote it,
+      // claimReportPath() moves this spec to a suffixed name. Remove only a report left by an earlier run.
+      if (fs.existsSync(this._options.mochaFile) && !writtenReports.has(reportKey(this._options.mochaFile))) {
         debug("removing report file", this._options.mochaFile)
         fs.unlinkSync(this._options.mochaFile)
       }

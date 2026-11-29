@@ -12,7 +12,9 @@
     "support.js",
     "src/"
   ],
-  "scripts": {},
+  "scripts": {
+    "test:unit": "node --test test/unit/*.test.js"
+  },
   "repository": {
     "type": "git",
     "url": "git+https://github.com/alecmestroni/cypress-xray-junit-reporter.git"

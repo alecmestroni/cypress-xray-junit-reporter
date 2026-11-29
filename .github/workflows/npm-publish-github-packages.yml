@@ -37,6 +37,7 @@ jobs:
           node-version: 22
       # no dependency of the reporter needs install scripts
       - run: npm ci --ignore-scripts
+      - run: npm run test:unit
       # the test project needs install scripts to download the Cypress binary
       - run: sh test/test.sh ci 0
       - if: matrix.cypress != 'lockfile'
