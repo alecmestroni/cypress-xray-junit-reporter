@@ -8,8 +8,10 @@ const os = require("os")
 const path = require("path")
 
 const root = path.join(__dirname, "..", "..")
-// The mocha of the reporter, not the one the Cypress test project may install under test/node_modules
-const Mocha = require(require.resolve("mocha", { paths: [root] }))
+// The mocha of the reporter, not the one the Cypress test project may install under test/node_modules.
+// mocha 12 is an ES module: require() returns its namespace on Node 22, the Mocha class on Node 24 and later
+const mochaExports = require(require.resolve("mocha", { paths: [root] }))
+const Mocha = mochaExports.default ?? mochaExports
 const Reporter = require(root)
 
 // Cypress loads the reporter once and creates one instance per spec: each spec is its own mocha run here.
