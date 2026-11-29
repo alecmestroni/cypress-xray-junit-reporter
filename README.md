@@ -75,6 +75,10 @@ In addition to `[hash]`, these can also be used:
 | `[suiteName]`       | will be replaced by the name the first test suite                                        |
 | `[hash]`            | will be replaced by MD5 hash of test results XML.                                        |
 
+**Prefer `[suiteFilename]`**: one report is written per spec, and the spec file name is normally unique, while `[suiteName]` depends on the title of the first `describe`/`context`, which two specs can easily share.
+
+If two specs of the same run still resolve to the same file name (same first suite title with `[suiteName]`, same file name in different folders with `[suiteFilename]`, or no placeholder at all), the second report is **not** written over the first one: it is saved with a numeric suffix (`login.xml`, `login-2.xml`, ...) and a warning naming both specs is logged. The suffix depends on the order the specs run in, so treat the warning as a prompt to rename the spec or the suite.
+
 ### 2. Cypress configuration
 
 #### 2.1 Inside `cypress.config.js`
@@ -88,7 +92,7 @@ module.exports = defineConfig({
   betterRetries: true,
   reporter: "cypress-xray-junit-reporter",
   reporterOptions: {
-    mochaFile: "./report/[suiteName].xml",
+    mochaFile: "./report/[suiteFilename].xml",
     useFullSuiteTitle: false,
     jenkinsMode: true,
     xrayMode: true, // if JiraKey are set correctly inside the test the XML report will contain the JiraKey value
@@ -213,6 +217,18 @@ You can also configure the `testsuites.name` attribute by setting `reporterOptio
 | `jenkinsClassnamePrefix`         | `undefined`     | Adds a prefix to a classname when running in `jenkinsMode`.                                                                                  |
 | `suiteTitleSeparatedBy`          | ` ` (space)     | Specifies the character used to separate nested suite titles (defaults to ' ', '.' in Jenkins mode).                                         |
 | `requiredJiraKey`                | `false`         | When enabled, enforces that all test cases must have a JIRA key. Tests without JIRA keys will cause the process to exit with error code 104. |
+| `redactSecrets`                  | `true`          | Replaces secrets (auth headers, cookies, tokens, passwords, JWTs, URL credentials) with `[REDACTED]` in the report. See [Security](#security). |
+| `redactPatterns`                 | `[]`            | Additional regular expressions (strings or `{ pattern, flags }`) whose matches are replaced with `[REDACTED]` in the report. Do not pass a `RegExp`: Cypress sends the reporter options as JSON, so it arrives as `{}`. An invalid pattern stops the reporter with an error. |
+| `screenshotsFolder`              | `undefined`     | Screenshots folder used to attach screenshots (absolute, or relative to the working directory). When set, the folder reported by the browser is ignored. Recommended with `attachScreenshot`. See [Security](#security). |
+
+## Security
+
+The report contains error messages, stack traces, screenshots and (with `outputs`) console output. It is stored as a CI artifact and, with Xray, it is visible to everyone who can read the Jira project.
+
+- **Secret redaction**: error messages, stack traces and console output are redacted before being written. This matters because a failing `cy.request()` prints the request it sent, including headers such as `Authorization` and the body. The built-in patterns cover `Authorization`, `Cookie` and `Set-Cookie` (also as the JSON array Cypress prints for a response), every key that contains `secret` or `password` (`aws_secret_access_key`, `newPassword`) or ends with `token`, `pwd`, `api-key`, `private-key`, `session-id` and similar (`x-csrf-token`, `kong-admin-token`, `x-goog-api-key`), as `key: value`, `key=value` or JSON, `Bearer`/`Basic` credentials, JWTs and `user:password@` in URLs. Counters such as `total_tokens` are kept. Add project-specific patterns with `redactPatterns`, for example `redactPatterns: ["INT-[0-9]{6}", { pattern: "customer-[0-9]+", flags: "i" }]`. Redaction is best effort: avoid logging secrets in the first place.
+- **Screenshots** are attached as they are: anything visible on the page at failure time ends up in Xray. Only `.png` files inside the screenshots folder are read; symlinks are resolved first, so a link pointing outside the folder is ignored. The folder comes from the browser unless the `screenshotsFolder` reporter option is set: set it (e.g. `"screenshotsFolder": "cypress/screenshots"`) so that the reporter does not rely on a value sent by the browser.
+- **Xray comments** are rendered as Jira wiki markup: the error message is escaped so it cannot inject links, images or macros.
+- `toConsole: true` prints the whole report, screenshots included, in the CI log.
 
 ## Error Codes
 
@@ -227,12 +243,25 @@ The reporter uses specific exit codes to indicate different types of errors:
 
 ### Using requiredJiraKey
 
-When `requiredJiraKey` is set to `true`, the reporter will:
+When `requiredJiraKey` is set to `true` (and `xrayMode` is not disabled), the run fails fast:
 
-- Check that all test cases have a valid JIRA key
-- Log warnings for tests missing JIRA keys
-- Display a clear error message showing how many test cases are missing JIRA keys
-- Exit with code 104 if any JIRA keys are missing in the current test suite
+- Before any test of a spec runs, every test of that spec is checked for a JIRA key (skipped/pending tests are ignored)
+- If some are missing, no test of the spec is executed: the missing test cases are listed and Cypress exits with code `104`, without running the remaining specs and without writing a report for that spec
+- The check runs in the support file, so `import "cypress-xray-junit-reporter/support"` is required (see 2.2). Without it, the spec runs first and the reporter exits with `104` afterwards
+- The check is not applied in interactive mode (`cypress open`)
+- Tests inside `describe.skip` / `it.skip` are ignored by the check
+- With cypress-multi-reporters `reporterOptions.configFile`, the plugin (see 2.1) reads `requiredJiraKey` from the JSON file and passes it to the support file, so the plugin must be registered in `setupNodeEvents` and `config` returned
+
+```
+  Running:  myFirstTest.cy.js                                                               (1 of 1)
+
+  1) "before all" hook for "testCase 0.1"
+
+   JIRA keys are required but missing in 2 test case(s):
+     - testSuite 0 testSuite 2 testCase 2.1
+     - testSuite 0 testSuite 2 testCase 2.2
+   Set requiredJiraKey: false in reporter options to disable this check. Exiting with code 104...
+```
 
 ## Logged Results
 

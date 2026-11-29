@@ -1,5 +1,7 @@
 # Runs the tests on every push and pull request, and publishes the package to npm on every push to main.
 # Publishing uses npm trusted publishing (OIDC): no NPM_TOKEN secret is needed.
+# A version that is already on npm is skipped, so only a merge that bumps package.json publishes.
+# For more information see: https://docs.npmjs.com/trusted-publishers
 
 name: Node.js Package
 
@@ -11,6 +13,10 @@ on:
     branches:
       - main
 
+# Least privilege by default: jobs only get read access to the repository
+permissions:
+  contents: read
+
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -21,38 +27,44 @@ jobs:
         cypress: ['lockfile', 'latest']
     name: test (cypress ${{ matrix.cypress }})
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      # actions pinned to a full commit SHA (tags can be moved), the comment shows the version
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           # Cypress 16 requires Node 22 or later
           node-version: 22
-      - run: npm ci
-      - run: sh test/test.sh ci
+      # no dependency of the reporter needs install scripts
+      - run: npm ci --ignore-scripts
+      - run: npm run test:unit
+      # the test project needs install scripts to download the Cypress binary
+      - run: sh test/test.sh ci 0
       - if: matrix.cypress != 'lockfile'
         run: cd test && npm install --no-save cypress@${{ matrix.cypress }}
-      - run: sh test/test.sh test
-      - run: sh test/test.sh "run moreTests"
-      - run: sh test/test.sh "run requiredJiraKey"
-  publish-gpr:
+      - run: sh test/test.sh test 16
+      - run: sh test/test.sh "run moreTests" 16
+      # 104 must come from the support file, before the tests run. The end-of-spec fallback of the
+      # reporter also exits with 104, but it prints this line first (src/logMessages.js)
+      - run: sh test/test.sh "run requiredJiraKey" 104 "Missing jira key in at least one testcase"
+
+  publish-npm:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     needs: build
     name: Publish to npm
     runs-on: ubuntu-latest
     permissions:
       contents: read
-      # Required by npm trusted publishing (OIDC)
-      id-token: write
+      id-token: write # OIDC token for npm trusted publishing
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
-          fetch-depth: 0
-      - uses: actions/setup-node@v4
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           # Trusted publishing requires Node >= 22.14.0 and npm >= 11.5.1
           node-version: "24"
           registry-url: "https://registry.npmjs.org"
-
-      - run: npm ci
 
       - name: Skip the publish when this version is already on npm
         id: check
@@ -66,7 +78,8 @@ jobs:
             echo "publish=true" >> "$GITHUB_OUTPUT"
           fi
 
-      # A failed publish now fails the run instead of being silently ignored
+      # nothing to build: publish without installing dependencies.
+      # A failed publish fails the run instead of being silently ignored
       - name: Publish package
         if: steps.check.outputs.publish == 'true'
         run: npm publish
