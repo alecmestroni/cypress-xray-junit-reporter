@@ -2,39 +2,36 @@
 
 const REDACTED = "[REDACTED]"
 
-// Names of headers / fields whose value is a secret. Matched as a whole word followed by ":" or "=",
-// e.g. `Authorization: Bearer abc`, `"password": "abc"`, `?token=abc`
-const SECRET_KEYS = [
+// A key holds a secret when "secret" or "password" is anywhere in its name (aws_secret_access_key,
+// password_confirmation, newPassword), or when the name ends with one of the words below, whatever
+// comes before (x-csrf-token, kong-admin-token, x-goog-api-key). "total_tokens" and "token_type" stay readable.
+const SECRET_KEY_PARTS = ["secret", "passw(?:or)?d"]
+const SECRET_KEY_ENDINGS = [
   "authorization",
-  "proxy-authorization",
-  "x-api-key",
-  "api[-_]?key",
-  "x-auth-token",
-  "access[-_]?token",
-  "refresh[-_]?token",
-  "id[-_]?token",
-  "auth[-_]?token",
   "token",
-  "client[-_]?secret",
-  "secret",
-  "password",
-  "passwd",
   "pwd",
+  "(?:api|private|access|subscription|signing|encryption|master)[-_]?key",
+  "sess(?:ion)?[-_]?id",
 ]
+// Bounded quantifiers keep the scan linear on long words (base64 blobs, minified code)
+const SECRET_KEY = `[\\w.-]{0,64}?(?:${SECRET_KEY_PARTS.join("|")})[\\w.-]{0,64}|[\\w.-]{0,64}?(?:${SECRET_KEY_ENDINGS.join("|")})`
 
-// value: quoted string, auth scheme + credentials, or a bare value up to a delimiter
-const VALUE = `(?:"(?:[^"\\\\]|\\\\.)*"|'(?:[^'\\\\]|\\\\.)*'|(?:Bearer|Basic|Digest|Token)\\s+[^\\s"',;&}\\]]+|[^\\s"',;&}\\]]+)`
+const QUOTED = `"(?:[^"\\\\]|\\\\.)*"|'(?:[^'\\\\]|\\\\.)*'`
+// A JSON array of strings: Cypress prints the Set-Cookie response header this way, one cookie per line
+const STRING_ARRAY = `\\[\\s*(?:(?:${QUOTED})\\s*(?:,\\s*)?)*\\]`
+// value: array of strings, quoted string, auth scheme + credentials, or a bare value up to a delimiter
+const VALUE = `(?:${STRING_ARRAY}|${QUOTED}|(?:Bearer|Basic|Digest|Token)\\s+[^\\s"',;&}\\]]+|[^\\s"',;&}\\]]+)`
 
 const DEFAULT_PATTERNS = [
   // Cookie / Set-Cookie: the value holds several cookies separated by ";", redact the whole value
-  // (quoted value, or everything up to the end of the line)
+  // (array of strings, quoted value, or everything up to the end of the line)
   {
-    regex: /(["']?)\b((?:set-)?cookie)\b\1(\s*[:=]\s*)(?:"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|[^\r\n"'}]+)/gi,
+    regex: new RegExp(`(["']?)\\b((?:set-)?cookie)\\b\\1(\\s*[:=]\\s*)(?:${STRING_ARRAY}|${QUOTED}|[^\\r\\n"'}]+)`, "gi"),
     replace: (match, quote, key, separator) => `${quote}${key}${quote}${separator}${REDACTED}`,
   },
-  // key: value / key=value / "key": "value"
+  // key: value / key=value / "key": "value". The key starts after a delimiter, so it is matched whole.
   {
-    regex: new RegExp(`(["']?)\\b(${SECRET_KEYS.join("|")})\\b\\1(\\s*[:=]\\s*)${VALUE}`, "gi"),
+    regex: new RegExp(`(?<![\\w.-])(["']?)(${SECRET_KEY})\\1(\\s*[:=]\\s*)${VALUE}`, "gi"),
     replace: (match, quote, key, separator) => `${quote}${key}${quote}${separator}${REDACTED}`,
   },
   // credentials not preceded by a known key: at least 12 characters and at least one digit or "+/=",
