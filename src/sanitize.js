@@ -16,17 +16,23 @@ const SECRET_KEY_ENDINGS = [
 // Bounded quantifiers keep the scan linear on long words (base64 blobs, minified code)
 const SECRET_KEY = `[\\w.-]{0,64}?(?:${SECRET_KEY_PARTS.join("|")})[\\w.-]{0,64}|[\\w.-]{0,64}?(?:${SECRET_KEY_ENDINGS.join("|")})`
 
+// A quoted value may span lines (a PEM key in console output): it is redacted up to its closing quote
 const QUOTED = `"(?:[^"\\\\]|\\\\.)*"|'(?:[^'\\\\]|\\\\.)*'`
+// Cypress cuts a string over 2000 characters and ends it with "...": a secret cut there has no closing quote.
+// Redact it up to the "..." at the end of its line, so that the fields after it stay readable
+const CUT = `"[^"\\r\\n]*\\.\\.\\.(?=[\\r\\n]|$)|'[^'\\r\\n]*\\.\\.\\.(?=[\\r\\n]|$)`
+// A quote that never closes: redact up to the end of the line
+const UNTERMINATED = `"[^"\\r\\n]*|'[^'\\r\\n]*`
 // A JSON array of strings: Cypress prints the Set-Cookie response header this way, one cookie per line
 const STRING_ARRAY = `\\[\\s*(?:(?:${QUOTED})\\s*(?:,\\s*)?)*\\]`
-// value: array of strings, quoted string, auth scheme + credentials, or a bare value up to a delimiter
-const VALUE = `(?:${STRING_ARRAY}|${QUOTED}|(?:Bearer|Basic|Digest|Token)\\s+[^\\s"',;&}\\]]+|[^\\s"',;&}\\]]+)`
+// value: array of strings, quoted string (cut, closed or never closed), auth scheme + credentials, or a bare value up to a delimiter
+const VALUE = `(?:${STRING_ARRAY}|${CUT}|${QUOTED}|${UNTERMINATED}|(?:Bearer|Basic|Digest|Token)\\s+[^\\s"',;&}\\]]+|[^\\s"',;&}\\]]+)`
 
 const DEFAULT_PATTERNS = [
   // Cookie / Set-Cookie: the value holds several cookies separated by ";", redact the whole value
-  // (array of strings, quoted value, or everything up to the end of the line)
+  // (array of strings, quoted string, or everything up to the end of the line)
   {
-    regex: new RegExp(`(["']?)\\b((?:set-)?cookie)\\b\\1(\\s*[:=]\\s*)(?:${STRING_ARRAY}|${QUOTED}|[^\\r\\n"'}]+)`, "gi"),
+    regex: new RegExp(`(["']?)\\b((?:set-)?cookie)\\b\\1(\\s*[:=]\\s*)(?:${STRING_ARRAY}|${CUT}|${QUOTED}|${UNTERMINATED}|[^\\r\\n"'}]+)`, "gi"),
     replace: (match, quote, key, separator) => `${quote}${key}${quote}${separator}${REDACTED}`,
   },
   // key: value / key=value / "key": "value". The key starts after a delimiter, so it is matched whole.
@@ -41,12 +47,13 @@ const DEFAULT_PATTERNS = [
     replace: (match, scheme) => `${scheme} ${REDACTED}`,
   },
   // JSON Web Tokens
-  { regex: /\beyJ[A-Za-z0-9_-]{5,}\.[A-Za-z0-9_-]{5,}\.[A-Za-z0-9_-]*/g, replace: () => REDACTED },
+  { regex: /(?<![A-Za-z0-9_-])eyJ[A-Za-z0-9_-]{5,}\.[A-Za-z0-9_-]{5,}\.[A-Za-z0-9_-]*/g, replace: () => REDACTED },
   // credentials in URLs: https://user:password@host
-  { regex: /\b([a-z][a-z0-9+.-]*:\/\/[^\s:/@]+):[^\s@/]+@/gi, replace: (match, prefix) => `${prefix}:${REDACTED}@` },
+  { regex: /\b([a-z][a-z0-9+.-]{0,31}:\/\/[^\s:/@]+):[^\s@/]+@/gi, replace: (match, prefix) => `${prefix}:${REDACTED}@` },
 ]
 
-// A redactPatterns entry: RegExp, string (source of the regex) or { pattern, flags } (e.g. { pattern: "secret", flags: "i" }).
+// A redactPatterns entry: string (source of the regex) or { pattern, flags } (e.g. { pattern: "secret", flags: "i" }).
+// A RegExp works only outside Cypress: Cypress sends the reporter options as JSON, where a RegExp becomes {}.
 // An invalid entry stops the reporter with a clear error: silently skipping it would leak what it should redact.
 function toRegExp(entry) {
   if (entry instanceof RegExp) {
@@ -56,7 +63,8 @@ function toRegExp(entry) {
   const source = isObject ? entry.pattern : entry
   const flags = isObject && entry.flags ? String(entry.flags) : ""
   if (typeof source !== "string" || source === "") {
-    throw new Error(`cypress-xray-junit-reporter: invalid redactPatterns entry ${JSON.stringify(entry)}: expected a RegExp, a string or { pattern, flags }`)
+    const hint = isObject && Object.keys(entry).length === 0 ? " (a RegExp in the Cypress config arrives as {}: write its source as a string)" : ""
+    throw new Error(`cypress-xray-junit-reporter: invalid redactPatterns entry ${JSON.stringify(entry)}: expected a string or { pattern, flags }${hint}`)
   }
   try {
     return new RegExp(source, flags.includes("g") ? flags : flags + "g")

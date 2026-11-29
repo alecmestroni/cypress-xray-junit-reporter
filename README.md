@@ -218,7 +218,7 @@ You can also configure the `testsuites.name` attribute by setting `reporterOptio
 | `suiteTitleSeparatedBy`          | ` ` (space)     | Specifies the character used to separate nested suite titles (defaults to ' ', '.' in Jenkins mode).                                         |
 | `requiredJiraKey`                | `false`         | When enabled, enforces that all test cases must have a JIRA key. Tests without JIRA keys will cause the process to exit with error code 104. |
 | `redactSecrets`                  | `true`          | Replaces secrets (auth headers, cookies, tokens, passwords, JWTs, URL credentials) with `[REDACTED]` in the report. See [Security](#security). |
-| `redactPatterns`                 | `[]`            | Additional regular expressions (strings, `RegExp` or `{ pattern, flags }`) whose matches are replaced with `[REDACTED]` in the report. An invalid pattern stops the reporter with an error. |
+| `redactPatterns`                 | `[]`            | Additional regular expressions (strings or `{ pattern, flags }`) whose matches are replaced with `[REDACTED]` in the report. Do not pass a `RegExp`: Cypress sends the reporter options as JSON, so it arrives as `{}`. An invalid pattern stops the reporter with an error. |
 | `screenshotsFolder`              | `undefined`     | Screenshots folder used to attach screenshots (absolute, or relative to the working directory). When set, the folder reported by the browser is ignored. Recommended with `attachScreenshot`. See [Security](#security). |
 
 ## Security
